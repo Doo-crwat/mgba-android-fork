@@ -5,6 +5,7 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 #include "android-ui.h"
 #include <SDL_system.h>
+#include <jni.h>
 
 #include <dirent.h>
 #include <stdio.h>
