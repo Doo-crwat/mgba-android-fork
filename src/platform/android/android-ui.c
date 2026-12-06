@@ -4,6 +4,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 #include "android-ui.h"
+#include <SDL_system.h>
 
 #include <dirent.h>
 #include <stdio.h>
@@ -174,6 +175,27 @@ static void _freeRoms(struct RomList* list) {
 	list->count = list->capacity = 0;
 }
 
+// Ask Android to open the system document picker. Java copies the selected
+// content URI into app cache and returns it as an SDL_DROPFILE event.
+static void _requestRomFile(void) {
+	JNIEnv* env = (JNIEnv*) SDL_AndroidGetJNIEnv();
+	jobject activity = (jobject) SDL_AndroidGetActivity();
+	if (!env || !activity) {
+		return;
+	}
+	jclass activityClass = (*env)->GetObjectClass(env, activity);
+	jmethodID method = (*env)->GetMethodID(env, activityClass, "requestRomFile", "()V");
+	if (method) {
+		(*env)->CallVoidMethod(env, activity, method);
+	}
+	if ((*env)->ExceptionCheck(env)) {
+		(*env)->ExceptionDescribe(env);
+		(*env)->ExceptionClear(env);
+	}
+	(*env)->DeleteLocalRef(env, activityClass);
+	(*env)->DeleteLocalRef(env, activity);
+}
+
 // --- ROM picker --------------------------------------------------------------
 
 char* mAndroidPickRom(void) {
@@ -204,7 +226,8 @@ char* mAndroidPickRom(void) {
 	if (rows < 3) {
 		rows = 3;
 	}
-	bool paging = (int) list.count > rows;
+	int totalRows = (int) list.count + 1;
+	bool paging = totalRows > rows;
 
 	while (!result) {
 		SDL_Event event;
@@ -213,6 +236,10 @@ char* mAndroidPickRom(void) {
 			switch (event.type) {
 			case SDL_QUIT:
 				quit = true;
+				break;
+			case SDL_DROPFILE:
+				result = strdup(event.drop.file);
+				SDL_free(event.drop.file);
 				break;
 			case SDL_KEYDOWN:
 				switch (event.key.keysym.sym) {
@@ -234,8 +261,10 @@ char* mAndroidPickRom(void) {
 					break;
 				case SDLK_RETURN:
 				case SDLK_SPACE:
-					if (selected < (int) list.count) {
-						result = strdup(list.entries[selected].path);
+					if (selected == 0) {
+						_requestRomFile();
+					} else if (selected - 1 < (int) list.count) {
+						result = strdup(list.entries[selected - 1].path);
 					}
 					break;
 				}
@@ -245,8 +274,10 @@ char* mAndroidPickRom(void) {
 					--selected;
 				} else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN && selected + 1 < (int) list.count) {
 					++selected;
-				} else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_A && selected < (int) list.count) {
-					result = strdup(list.entries[selected].path);
+				} else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_A && selected == 0) {
+					_requestRomFile();
+				} else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_A && selected - 1 < (int) list.count) {
+					result = strdup(list.entries[selected - 1].path);
 				}
 				break;
 			case SDL_FINGERDOWN: {
@@ -261,9 +292,13 @@ char* mAndroidPickRom(void) {
 				} else {
 					int row = (y - 100) / ROW_HEIGHT;
 					int index = scroll + row;
-					if (row >= 0 && index >= 0 && index < (int) list.count) {
+					if (row >= 0 && index >= 0 && index < totalRows) {
 						selected = index;
-						result = strdup(list.entries[selected].path);
+						if (selected == 0) {
+							_requestRomFile();
+						} else {
+							result = strdup(list.entries[selected - 1].path);
+						}
 					}
 				}
 				break;
@@ -273,8 +308,8 @@ char* mAndroidPickRom(void) {
 		if (quit) {
 			break;
 		}
-		if (scroll > (int) list.count - rows) {
-			scroll = list.count - rows;
+		if (scroll > totalRows - rows) {
+			scroll = totalRows - rows;
 		}
 		if (scroll < 0) {
 			scroll = 0;
@@ -291,26 +326,23 @@ char* mAndroidPickRom(void) {
 		Uint32 gray = SDL_MapRGBA(surf->format, 0x90, 0x90, 0x90, 0xFF);
 		Uint32 black = SDL_MapRGBA(surf->format, 0x00, 0x00, 0x00, 0xFF);
 		_blitText(surf, "mGBA Android", 8, 12, 4, white);
-		_blitText(surf, list.count ? "Select a ROM:" : "No ROMs found. Copy .gba/.zip files to", 8, 56, FONT_SCALE, gray);
-		if (!list.count) {
-			_blitText(surf, "Android/data/com.gitsnup.mgbaandroid/files", 8, 56 + 8 * FONT_SCALE + 4, FONT_SCALE, gray);
-			_blitText(surf, "or /sdcard/ROMS, then restart the app.", 8, 56 + 2 * (8 * FONT_SCALE + 4), FONT_SCALE, gray);
-		}
+		_blitText(surf, "Select a ROM or browse device files:", 8, 56, FONT_SCALE, gray);
 		int i;
-		for (i = 0; i < rows && scroll + i < (int) list.count; ++i) {
+		for (i = 0; i < rows && scroll + i < totalRows; ++i) {
 			int index = scroll + i;
 			int y = 100 + i * ROW_HEIGHT;
+			const char* label = index == 0 ? "[ Browse device files... ]" : list.entries[index - 1].name;
 			if (index == selected) {
 				SDL_Rect rect = {8, y - 2, rw - 16, 8 * FONT_SCALE + 4};
 				SDL_FillRect(surf, &rect, white);
-				_blitText(surf, list.entries[index].name, 16, y, FONT_SCALE, black);
+				_blitText(surf, label, 16, y, FONT_SCALE, black);
 			} else {
-				_blitText(surf, list.entries[index].name, 16, y, FONT_SCALE, white);
+				_blitText(surf, label, 16, y, FONT_SCALE, white);
 			}
 		}
 		if (paging) {
 			_blitText(surf, scroll > 0 ? "< back" : "", 8, rh - 32, FONT_SCALE, gray);
-			_blitText(surf, scroll + rows < (int) list.count ? "more >" : "", rw - 8 * FONT_SCALE * 6 - 8, rh - 32, FONT_SCALE, gray);
+			_blitText(surf, scroll + rows < totalRows ? "more >" : "", rw - 8 * FONT_SCALE * 6 - 8, rh - 32, FONT_SCALE, gray);
 		}
 		SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer, surf);
 		SDL_FreeSurface(surf);
