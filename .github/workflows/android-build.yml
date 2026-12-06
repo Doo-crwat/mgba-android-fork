@@ -52,6 +52,54 @@ jobs:
           SDL2_SRC: ${{ runner.temp }}/SDL2-2.30.11
         run: ./build-apk.sh
 
+      - name: Verify APK native libraries
+        run: |
+          APK="src/platform/android/app/build/outputs/apk/debug/app-debug.apk"
+          unzip -l "$APK" | tee apk-contents.txt
+          grep -q "lib/arm64-v8a/libSDL2.so" apk-contents.txt
+          grep -q "lib/arm64-v8a/libmain.so" apk-contents.txt
+          grep -q "lib/x86_64/libSDL2.so" apk-contents.txt
+          grep -q "lib/x86_64/libmain.so" apk-contents.txt
+
+      - name: Android emulator startup smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            set -euxo pipefail
+            APK="src/platform/android/app/build/outputs/apk/debug/app-debug.apk"
+            adb install -r "$APK"
+            adb shell am force-stop com.gitsnup.mgbaandroid
+            adb shell monkey -p com.gitsnup.mgbaandroid 1
+            sleep 15
+            if ! adb shell pidof com.gitsnup.mgbaandroid; then
+              adb logcat -d -t 4000
+              echo "AGF process did not remain running after launch"
+              exit 1
+            fi
+            adb logcat -d -t 4000 > agf-emulator-logcat.txt
+            if grep -E "FATAL EXCEPTION|UnsatisfiedLinkError|dlopen failed|Fatal signal" agf-emulator-logcat.txt; then
+              echo "Android runtime error detected"
+              exit 1
+            fi
+
+      - name: Collect emulator logs
+        if: always()
+        run: adb logcat -d -t 6000 > agf-emulator-logcat.txt || true
+
+      - name: Upload emulator logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AGF-emulator-logs
+          path: agf-emulator-logcat.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
