@@ -249,7 +249,7 @@ char* mAndroidPickRom(void) {
 					}
 					break;
 				case SDLK_DOWN:
-					if (selected + 1 < (int) list.count) {
+					if (selected + 1 < totalRows) {
 						++selected;
 					}
 					break;
@@ -272,7 +272,7 @@ char* mAndroidPickRom(void) {
 			case SDL_CONTROLLERBUTTONDOWN:
 				if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP && selected > 0) {
 					--selected;
-				} else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN && selected + 1 < (int) list.count) {
+				} else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN && selected + 1 < totalRows) {
 					++selected;
 				} else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_A && selected == 0) {
 					_requestRomFile();
