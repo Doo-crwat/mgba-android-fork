@@ -9,6 +9,12 @@ import android.content.ClipData;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.OpenableColumns;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -426,6 +432,74 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                 Log.v(TAG, "Got filename: " + filename);
                 SDLActivity.onNativeDropFile(filename);
             }
+        }
+    }
+
+    private static final int REQUEST_ROM_FILE = 7301;
+
+    // Let the user choose a ROM from any Android document provider or storage location.
+    public void requestRomFile() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(intent, REQUEST_ROM_FILE);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_ROM_FILE || resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+
+        Uri uri = data.getData();
+        String displayName = "selected-rom.gba";
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (nameIndex >= 0) {
+                    String name = cursor.getString(nameIndex);
+                    if (name != null && !name.trim().isEmpty()) {
+                        displayName = name.replaceAll("[^A-Za-z0-9._ -]", "_");
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not read selected ROM name", e);
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+
+        File importDir = new File(getCacheDir(), "rom-imports");
+        if (!importDir.exists() && !importDir.mkdirs()) {
+            Toast.makeText(this, "Could not prepare ROM import folder", Toast.LENGTH_LONG).show();
+            return;
+        }
+        File destination = new File(importDir, displayName);
+        try (InputStream input = getContentResolver().openInputStream(uri);
+             FileOutputStream output = new FileOutputStream(destination)) {
+            if (input == null) {
+                throw new java.io.IOException("Could not open selected file");
+            }
+            byte[] buffer = new byte[32768];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+            onNativeDropFile(destination.getAbsolutePath());
+        } catch (Exception e) {
+            Log.e(TAG, "Could not import selected ROM", e);
+            Toast.makeText(this, "Could not open that file: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
 
